@@ -9,9 +9,10 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY requirements.txt .
 # Chromium с системными библиотеками + Xvfb/x11vnc для входа в ВК через VNC
-RUN pip install -r requirements.txt \
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libatomic1 \
+ && pip install -r requirements.txt \
  && playwright install --with-deps chromium \
- && apt-get update \
  && apt-get install -y --no-install-recommends xvfb x11vnc \
  && rm -rf /var/lib/apt/lists/*
 

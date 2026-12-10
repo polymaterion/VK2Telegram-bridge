@@ -1,0 +1,48 @@
+services:
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build: .
+    command: ["python", "-m", "app.main"]
+    env_file: .env
+    volumes:
+      - ./data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    # токен ВК привязан к IP: браузер и API-клиент должны выходить с одного адреса,
+    # поэтому IPv6 в контейнере отключён
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+    restart: on-failure
+
+  # Вход в ВК (один раз): docker compose --profile login run --rm --service-ports login
+  login:
+    build: .
+    profiles: ["login"]
+    env_file: .env
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:5900:5900"   # доступ только через SSH-туннель
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+    command:
+      - sh
+      - -c
+      - >
+        Xvfb :99 -screen 0 1366x768x24 -nolisten tcp &
+        sleep 1;
+        x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet &
+        sleep 1;
+        DISPLAY=:99 python -m app.vk.login

@@ -8,11 +8,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY requirements.txt .
-# Chromium с системными библиотеками + Xvfb/x11vnc: виртуальный экран и вход в ВК через VNC
-RUN pip install -r requirements.txt \
+# libatomic1 нужен встроенному в Playwright Node.js: без него `playwright install` падает
+# с «libatomic.so.1: cannot open shared object file» (код 127) ещё до установки браузера.
+# Затем: Chromium с системными библиотеками + Xvfb/x11vnc (виртуальный экран и вход в ВК через VNC).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libatomic1 xvfb x11vnc \
+ && pip install -r requirements.txt \
  && playwright install --with-deps chromium \
- && apt-get update \
- && apt-get install -y --no-install-recommends xvfb x11vnc \
  && rm -rf /var/lib/apt/lists/*
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh

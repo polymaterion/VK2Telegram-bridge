@@ -20,6 +20,7 @@ class Settings:
     vk_token_file: str
     vk_profile_dir: str
     log_level: str
+    vk_browser_headless: bool = False
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -37,6 +38,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         vk_token_file=env.get("VK_TOKEN_FILE") or "/data/web_token.json",
         vk_profile_dir=env.get("VK_PROFILE_DIR") or "/data/vk_profile",
         log_level=(env.get("LOG_LEVEL") or "INFO").upper(),
+        # по умолчанию Chromium работает с виртуальным экраном (Xvfb), как и при входе
+        vk_browser_headless=(env.get("VK_BROWSER_HEADLESS") or "0").strip().lower() in ("1", "true", "yes"),
     )
 
 

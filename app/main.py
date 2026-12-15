@@ -50,9 +50,11 @@ async def supervise(tasks: Mapping[str, "asyncio.Task[Any]"], stop: asyncio.Even
         if task in done:
             failures.append((name, None if task.cancelled() else task.exception()))
 
-    if any(isinstance(exc, TokenExpired) for _, exc in failures):
-        logger.error("сессия ВК недействительна, сервис останавливается")
-        await notifier.session_expired()
+    expired = [exc for _, exc in failures if isinstance(exc, TokenExpired)]
+    if expired:
+        reason = getattr(expired[0], "reason", "")
+        logger.error("сессия ВК недействительна, сервис останавливается. Причина: %s", reason or "не указана")
+        await notifier.session_expired(reason)
         return 0
     if failures:
         for name, exc in failures:
@@ -107,7 +109,7 @@ async def amain() -> int:
     notifier = Notifier(bot, settings.tg_owner_id)
     store = TokenStore(settings.vk_token_file)
     redactor.add(store.load())
-    api = VkApi(store, TokenRefresher(store, settings.vk_profile_dir))
+    api = VkApi(store, TokenRefresher(store, settings.vk_profile_dir, headless=settings.vk_browser_headless))
     photo_http = httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": VK_BROWSER_UA})
 
     signals: asyncio.Queue[int] = asyncio.Queue(maxsize=QUEUE_MAXSIZE)
@@ -130,8 +132,9 @@ async def amain() -> int:
             self_id = await api.get_self_id()  # FR-3
             fetcher = Fetcher(api, redis, routes, signals, raw_queue, tracker)
             await fetcher.init_cursors()  # FR-6
-        except TokenExpired:
-            await notifier.session_expired()
+        except TokenExpired as e:
+            logger.error("сессия ВК недействительна при старте. Причина: %s", e.reason or "не указана")
+            await notifier.session_expired(e.reason)
             return 0
         except (VkError, httpx.HTTPError) as e:
             logger.error("старт: ошибка ВК: %s", e)

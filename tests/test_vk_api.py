@@ -181,3 +181,52 @@ async def test_group_name_accepts_both_response_forms():
     for payload in ([{"id": 1, "name": "Паблик"}], {"groups": [{"id": 1, "name": "Паблик"}]}):
         api, _, _ = make_api(lambda r, p=payload: httpx.Response(200, json={"response": p}))
         assert await api.get_group_name(1) == "Паблик"
+
+
+async def test_code_15_token_required_triggers_refresh_but_other_15_does_not():
+    def handler(request):
+        if form(request)["access_token"] == "T0":
+            return httpx.Response(200, json=error(15, "Access denied: token required"))
+        return httpx.Response(200, json={"response": "ok"})
+
+    refresher = Refresher()
+    api, _, _ = make_api(handler, refresher)
+    assert await api.call("m") == "ok" and refresher.calls == 1
+
+    api2, _, _ = make_api(lambda r: httpx.Response(200, json=error(15, "Access denied: no access to this chat")))
+    with pytest.raises(VkError) as exc:
+        await api2.call("m")
+    assert exc.value.code == 15
+
+
+async def test_token_expired_explains_why_refresh_failed():
+    class Broken:
+        calls = 0
+
+        async def refresh(self):
+            Broken.calls += 1
+            from app.vk.auth import RefreshError
+            raise RefreshError("в профиле только анонимный токен: сессия ВК не авторизована")
+
+    api, _, _ = make_api(lambda r: httpx.Response(200, json=error(5, "access_token has expired")), Broken())
+    with pytest.raises(TokenExpired) as exc:
+        await api.call("m")
+    assert "анонимный токен" in exc.value.reason and "access_token has expired" in exc.value.reason
+    assert Broken.calls == 3
+
+
+async def test_token_expired_reason_when_vk_keeps_rejecting_fresh_tokens():
+    refresher = Refresher()
+    api, _, _ = make_api(lambda r: httpx.Response(200, json=error(5, "was given to another ip address")), refresher)
+    with pytest.raises(TokenExpired) as exc:
+        await api.call("m")
+    assert "another ip address" in exc.value.reason          # ответ ВК виден в причине остановки
+
+
+async def test_refresh_attempts_are_spaced_out_instead_of_burst():
+    refresher = Refresher()
+    api, _, sleeper = make_api(lambda r: httpx.Response(200, json=error(5)), refresher)
+    with pytest.raises(TokenExpired):
+        await api.call("m")
+    assert refresher.calls == 3
+    assert sleeper.calls == [30, 120]          # перед 1-й попыткой пауза не нужна

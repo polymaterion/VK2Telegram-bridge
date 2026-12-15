@@ -151,10 +151,12 @@ class FakeNotifier:
     def __init__(self) -> None:
         self.errors: list[tuple] = []
         self.session_expired_calls = 0
+        self.session_expired_reasons: list[str] = []
 
     async def delivery_error(self, dest_id, chat_title, message_url, error_class, error_text):
         self.errors.append((dest_id, chat_title, message_url, error_class, error_text))
         return True
 
-    async def session_expired(self) -> None:
+    async def session_expired(self, reason: str = "") -> None:
         self.session_expired_calls += 1
+        self.session_expired_reasons.append(reason)

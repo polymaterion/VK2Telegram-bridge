@@ -32,6 +32,7 @@ class RecordingSession(BaseSession):
 
 def update(text, user_id=OWNER, chat_type="private", update_id=1):
     command_len = len(text.split()[0])
+    entities = [{"type": "bot_command", "offset": 0, "length": command_len}] if text.startswith("/") else []
     return {
         "update_id": update_id,
         "message": {
@@ -40,7 +41,7 @@ def update(text, user_id=OWNER, chat_type="private", update_id=1):
             "chat": {"id": user_id, "type": chat_type},
             "from": {"id": user_id, "is_bot": False, "first_name": "Тест"},
             "text": text,
-            "entities": [{"type": "bot_command", "offset": 0, "length": command_len}],
+            "entities": entities,
         },
     }
 
@@ -128,3 +129,13 @@ async def test_long_answers_are_split_into_telegram_sized_messages():
     await _answer(message, "\n".join(f"строка {i} " + "x" * 90 for i in range(200)))
     assert len(sent) > 1 and all(len(t) <= 4096 for t in sent)
     assert "".join(sent).count("строка") == 200
+
+
+async def test_unknown_messages_get_a_hint_instead_of_silence(redis):
+    dp, bot, session, routes, _ = await make(redis)
+    for i, text in enumerate(["привет", "/unknown_command"], start=1):
+        await dp.feed_raw_update(bot, update(text, update_id=i))
+        assert "Не понял сообщение" in session.sent[-1]["text"] and "/help" in session.sent[-1]["text"]
+    await dp.feed_raw_update(bot, update("привет", user_id=777, update_id=3))
+    assert "только владельцу" in session.sent[-1]["text"]
+    assert len(routes) == 0

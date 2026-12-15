@@ -59,3 +59,10 @@ async def test_session_expired_text():
     assert args[1] == SESSION_EXPIRED_TEXT == (
         "Сессия ВК недействительна. Выполните вход (python -m app.vk.login) и перезапустите сервис."
     )
+
+
+async def test_session_expired_includes_reason_when_given():
+    n, bot, _ = make()
+    await n.session_expired("в профиле только анонимный токен")
+    ((args, _),) = bot.of("send_message")
+    assert args[1].startswith(SESSION_EXPIRED_TEXT) and args[1].endswith("Причина: в профиле только анонимный токен")

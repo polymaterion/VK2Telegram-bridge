@@ -6,7 +6,7 @@ import pytest
 
 from app.main import amain, shutdown, supervise
 from app.vk.api import TokenExpired
-from app.vk.auth import RefreshError, TokenRefresher, TokenStore, extract_token
+from app.vk.auth import RefreshError, TokenInfo, TokenRefresher, TokenStore, extract_token
 from tests.helpers import FakeNotifier
 
 
@@ -14,7 +14,7 @@ async def test_token_expired_notifies_owner_once_and_exits_zero():
     notifier = FakeNotifier()
 
     async def dies():
-        raise TokenExpired("всё")
+        raise TokenExpired("в профиле только анонимный токен")
 
     async def lives():
         await asyncio.sleep(3600)
@@ -22,6 +22,7 @@ async def test_token_expired_notifies_owner_once_and_exits_zero():
     tasks = {"fetcher": asyncio.create_task(dies()), "longpoll": asyncio.create_task(lives())}
     code = await supervise(tasks, asyncio.Event(), notifier)
     assert code == 0 and notifier.session_expired_calls == 1
+    assert notifier.session_expired_reasons == ["в профиле только анонимный токен"]   # причина доходит до владельца
     tasks["longpoll"].cancel()
     await asyncio.gather(*tasks.values(), return_exceptions=True)
 
@@ -146,33 +147,53 @@ async def test_refresher_saves_only_validated_token(tmp_path):
     store = TokenStore(tmp_path / "t.json")
 
     async def ok(_):
-        return True
+        return "OK"
 
     refresher = TokenRefresher(store, tmp_path / "profile", validate=ok)
 
-    async def read():
-        return "vk1.a.NEW"
+    async def read(rejected):
+        return TokenInfo("vk1.a.NEW", "1:web_token:login:auth", 1, 18, None)
 
-    refresher._read_from_browser = read
+    refresher._read_from_browser = lambda rejected: read(rejected)
     assert await refresher.refresh() == "vk1.a.NEW" and store.token == "vk1.a.NEW"
 
 
-async def test_refresher_rejects_token_that_vk_does_not_accept(tmp_path):
+async def test_refresher_rejects_token_that_vk_does_not_accept_and_explains(tmp_path):
     store = TokenStore(tmp_path / "t.json")
     store.save("vk1.a.OLD")
 
     async def no(_):
-        return False
+        return "ошибка 15: Access denied"
 
     refresher = TokenRefresher(store, tmp_path / "profile", validate=no)
 
-    async def read():
-        return "vk1.a.JUNK"
+    async def read(rejected):
+        return TokenInfo("vk1.a.JUNK", "1:web_token:login:auth", 1, 0, None)
 
-    refresher._read_from_browser = read
-    with pytest.raises(RefreshError):
+    refresher._read_from_browser = lambda rejected: read(rejected)
+    with pytest.raises(RefreshError) as exc:
         await refresher.refresh()
+    assert "Access denied" in exc.value.reason and "logout_hash: 0" in exc.value.reason
     assert store.token == "vk1.a.OLD"           # рабочий токен не затёрт
+
+
+async def test_refresher_passes_the_rejected_token_to_the_browser_step(tmp_path):
+    store = TokenStore(tmp_path / "t.json")
+    store.save("vk1.a.REJECTED")
+    seen = []
+
+    async def ok(_):
+        return "OK"
+
+    refresher = TokenRefresher(store, tmp_path / "profile", validate=ok)
+
+    async def read(rejected):
+        seen.append(rejected)
+        return TokenInfo("vk1.a.FRESH", "1:web_token:login:auth", 1, 18, None)
+
+    refresher._read_from_browser = lambda rejected: read(rejected)
+    await refresher.refresh()
+    assert seen == ["vk1.a.REJECTED"]
 
 
 async def test_refresher_is_single_flight(tmp_path):
@@ -180,17 +201,17 @@ async def test_refresher_is_single_flight(tmp_path):
     active = {"now": 0, "max": 0}
 
     async def ok(_):
-        return True
+        return "OK"
 
     refresher = TokenRefresher(store, tmp_path / "profile", validate=ok)
 
-    async def read():
+    async def read(rejected):
         active["now"] += 1
         active["max"] = max(active["max"], active["now"])
         await asyncio.sleep(0.02)
         active["now"] -= 1
-        return "vk1.a.T"
+        return TokenInfo("vk1.a.T", "1:web_token:login:auth", 1, 18, None)
 
-    refresher._read_from_browser = read
+    refresher._read_from_browser = lambda rejected: read(rejected)
     await asyncio.gather(*(refresher.refresh() for _ in range(4)))
     assert active["max"] == 1                   # профиль Chromium открывает один процесс за раз

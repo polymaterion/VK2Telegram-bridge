@@ -60,5 +60,8 @@ class Notifier:
         )
         return True
 
-    async def session_expired(self) -> None:
-        await self._send(SESSION_EXPIRED_TEXT)
+    async def session_expired(self, reason: str = "") -> None:
+        text = SESSION_EXPIRED_TEXT
+        if reason:
+            text += f"\nПричина: {reason[:300]}"
+        await self._send(text)

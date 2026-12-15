@@ -11,6 +11,7 @@ import httpx
 from app.constants import (
     HISTORY_COUNT,
     TOKEN_REFRESH_MAX_FAILURES,
+    TOKEN_REFRESH_PAUSES_SEC,
     VK_API_URL,
     VK_API_VERSION,
     VK_AUTH_ERROR_CODES,
@@ -33,7 +34,18 @@ class VkError(Exception):
 
 
 class TokenExpired(Exception):
-    """Токен недействителен, и обновить его не удалось."""
+    """Токен недействителен, и обновить его не удалось. `reason` — что именно пошло не так."""
+
+    def __init__(self, reason: str = "") -> None:
+        super().__init__(reason or "токен ВК недействителен, обновить не удалось")
+        self.reason = reason
+
+
+def is_auth_error(code: object, msg: str) -> bool:
+    """Ошибки авторизации: 5 и 1110 (ТЗ), а также 15 «Access denied: token required»."""
+    if code in VK_AUTH_ERROR_CODES:
+        return True
+    return code == 15 and "token" in msg.lower()
 
 
 class VkApi:
@@ -58,6 +70,8 @@ class VkApi:
         self._last_start: float | None = None
         self._refresh_lock = asyncio.Lock()
         self._refresh_failures = 0
+        self._last_auth_error = ""      # последняя ошибка авторизации от ВК
+        self._last_refresh_error = ""   # почему не удалось обновить токен
 
     async def aclose(self) -> None:
         if self._own_client:
@@ -96,15 +110,24 @@ class VkApi:
             if current and current != stale:
                 return  # токен уже обновила другая корутина
             if self._refresh_failures >= TOKEN_REFRESH_MAX_FAILURES:
-                raise TokenExpired("токен ВК недействителен, обновление не помогло")
+                parts = [p for p in (self._last_refresh_error,
+                                     f"ответ ВК: {self._last_auth_error}" if self._last_auth_error else "") if p]
+                raise TokenExpired("; ".join(parts))
             self._refresh_failures += 1
+            pause = TOKEN_REFRESH_PAUSES_SEC[min(self._refresh_failures, len(TOKEN_REFRESH_PAUSES_SEC)) - 1]
+            if pause:
+                logger.info("пауза %s с перед повторным обновлением токена", pause)
+                await self._sleep(pause)
             try:
                 new_token = await self._refresher.refresh()
             except TokenExpired:
                 raise
             except Exception as e:
-                logger.warning("обновление токена не удалось: %s: %s", type(e).__name__, e)
+                self._last_refresh_error = getattr(e, "reason", None) or f"{type(e).__name__}: {e}"
+                logger.warning("обновление токена не удалось (%d/%d): %s",
+                               self._refresh_failures, TOKEN_REFRESH_MAX_FAILURES, self._last_refresh_error)
                 return
+            self._last_refresh_error = ""
             if new_token:
                 self._store.token = new_token
 
@@ -135,7 +158,8 @@ class VkApi:
                     raise VkError(code, msg)
                 await self._sleep(min(5.0 * 2 ** (flood_retries - 1), 60.0))
                 continue
-            if code in VK_AUTH_ERROR_CODES:
+            if is_auth_error(code, msg):
+                self._last_auth_error = f"{code} {msg}"
                 await self._on_auth_error(token)
                 continue
             raise VkError(code if isinstance(code, int) else -1, msg)

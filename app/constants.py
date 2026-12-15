@@ -35,6 +35,8 @@ LONGPOLL_MODE = 234
 LONGPOLL_VERSION = 3
 VK_ERROR_PAUSE_SEC = 5
 TOKEN_REFRESH_MAX_FAILURES = 3
+# пауза перед 1-й, 2-й и 3-й попыткой обновления токена: даёт ВК время выдать новый токен
+TOKEN_REFRESH_PAUSES_SEC = (0, 30, 120)
 
 SESSION_EXPIRED_TEXT = (
     "Сессия ВК недействительна. Выполните вход (python -m app.vk.login) "

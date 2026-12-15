@@ -38,6 +38,7 @@ def setup_logging(level: str = "INFO") -> None:
     # httpx пишет URL запросов (в них бывает ключ Long Poll)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    logging.getLogger("aiogram.event").setLevel(logging.WARNING)   # «Update ... is not handled» на каждое сообщение
 
 
 def log_result(

@@ -71,6 +71,12 @@ async def on_routes(message: Message, commands: RouteCommands, owner_id: int) ->
         await _answer(message, await commands.list_routes())
 
 
+async def on_other(message: Message, owner_id: int) -> None:
+    """Любое другое сообщение в личном чате: подсказка вместо молчания."""
+    if await _guard(message, owner_id):
+        await message.answer("Не понял сообщение. Команды: /add_route, /del_route, /routes, /help.")
+
+
 def build_dispatcher(commands: RouteCommands, owner_id: int) -> Dispatcher:
     dp = Dispatcher()
     router = Router()
@@ -79,6 +85,7 @@ def build_dispatcher(commands: RouteCommands, owner_id: int) -> Dispatcher:
     router.message.register(on_add_route, Command("add_route"))
     router.message.register(on_del_route, Command("del_route"))
     router.message.register(on_routes, Command("routes"))
+    router.message.register(on_other)   # последним: всё, что не подошло под команды
     dp.include_router(router)
     dp.workflow_data.update(commands=commands, owner_id=owner_id)
     return dp

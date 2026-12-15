@@ -8,13 +8,16 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY requirements.txt .
-# Chromium с системными библиотеками + Xvfb/x11vnc для входа в ВК через VNC
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libatomic1 \
- && pip install -r requirements.txt \
+# Chromium с системными библиотеками + Xvfb/x11vnc: виртуальный экран и вход в ВК через VNC
+RUN pip install -r requirements.txt \
  && playwright install --with-deps chromium \
+ && apt-get update \
  && apt-get install -y --no-install-recommends xvfb x11vnc \
  && rm -rf /var/lib/apt/lists/*
 
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY app ./app
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["python", "-m", "app.main"]

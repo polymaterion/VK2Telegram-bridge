@@ -234,6 +234,54 @@ def clear_stale_profile_locks(profile_dir: str | Path) -> list[str]:
     return removed
 
 
+CHALLENGE_PATH = "challenge.html"
+CONTINUE_RE = re.compile(r"^\s*(Продолжить|Continue)\s*$", re.IGNORECASE)
+CHALLENGE_HINT = (
+    "ВК показывает проверку браузера (challenge.html). Автоматически пройти её не удалось: "
+    "откройте профиль через VNC (docker compose exec login python -m app.vk.login) "
+    "и нажмите «Продолжить» или пройдите капчу вручную"
+)
+
+
+def is_challenge(url: str) -> bool:
+    """Страница проверки браузера ВК (anti-bot): `vk.ru/challenge.html?...`."""
+    return CHALLENGE_PATH in (urlparse(url or "").path or "")
+
+
+async def pass_challenge(
+    page: Any,
+    *,
+    attempts: int = 2,
+    wait: float = 10.0,
+    poll: float = 0.5,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> bool:
+    """Нажимает «Продолжить» на странице проверки браузера, как это делает пользователь.
+
+    Капчу и другие виды проверок не обходит: если страница не ушла с challenge.html, возвращает False.
+    """
+    for _ in range(attempts):
+        if not is_challenge(page.url):
+            return True
+        for locator in (
+            page.get_by_role("button", name=CONTINUE_RE),
+            page.get_by_text(CONTINUE_RE),
+            page.locator("button"),
+        ):
+            try:
+                await locator.first.click(timeout=5000)
+                break
+            except Exception:
+                continue
+        waited = 0.0
+        while waited < wait:
+            if not is_challenge(page.url):
+                return True
+            await sleep(poll)
+            waited += poll
+    return not is_challenge(page.url)
+
+
 def page_location(url: str) -> str:
     """host+path без параметров (в адресе бывают служебные токены)."""
     parsed = urlparse(url or "")
@@ -257,8 +305,20 @@ async def acquire_token(
     """
     deadline = clock() + timeout
     renewed = False
+    challenge_tries = 0
     state = "в localStorage нет токена"
     while True:
+        if is_challenge(getattr(page, "url", "")):
+            if challenge_tries < 2:
+                challenge_tries += 1
+                if await pass_challenge(page, sleep=sleep):
+                    logger.info("пройдена проверка браузера ВК (challenge.html)")
+                    continue
+            state = CHALLENGE_HINT
+            if clock() >= deadline:
+                raise RefreshError(f"{state}; страница: {page_location(getattr(page, 'url', ''))}")
+            await sleep(poll_interval)
+            continue
         try:
             ls = await page.evaluate(JS_DUMP_LOCALSTORAGE)
         except Exception as e:
@@ -296,7 +356,7 @@ class TokenRefresher:
         profile_dir: str | Path,
         *,
         headless: bool = False,
-        timeout: float = 30.0,
+        timeout: float = 45.0,
         poll_interval: float = 2.0,
         validate: Callable[[str], Awaitable[str]] = check_token,
     ) -> None:

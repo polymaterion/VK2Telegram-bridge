@@ -13,6 +13,7 @@ services:
 
   app:
     build: .
+    image: vk2tg-bridge:latest
     init: true                    # корректная остановка и уборка процессов Chromium
     env_file: .env
     environment:
@@ -37,6 +38,7 @@ services:
   #   docker compose --profile login stop login      # после входа
   login:
     build: .
+    image: vk2tg-bridge:latest   # тот же образ: `docker compose build` обновляет и login
     init: true
     profiles: ["login"]
     env_file: .env

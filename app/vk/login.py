@@ -16,9 +16,11 @@ from app.vk.auth import (
     check_token,
     clear_stale_profile_locks,
     find_token,
+    is_challenge,
     launch_kwargs,
     page_location,
     parse_tokens,
+    pass_challenge,
     storage_summary,
 )
 
@@ -51,9 +53,22 @@ async def _session(p, profile_dir: str, store: TokenStore, t_end: float) -> str:
 
     t0 = time.monotonic()
     last_note = -STATUS_EVERY_SEC
+    challenge_tried = False
     while time.monotonic() < t_end:
         if closed["v"]:
             return "closed"
+        try:
+            on_challenge = is_challenge(page.url)
+        except Exception:
+            on_challenge = False
+        if on_challenge and not challenge_tried:
+            challenge_tried = True
+            print("ВК показал проверку браузера (challenge.html): нажимаю «Продолжить»...")
+            passed = await pass_challenge(page)
+            print("Проверка пройдена." if passed else
+                  "Автоматически пройти не удалось: нажмите «Продолжить» или пройдите капчу в окне VNC.")
+        elif not on_challenge:
+            challenge_tried = False
         ls = None
         try:
             ls = await page.evaluate(JS_DUMP_LOCALSTORAGE)
@@ -72,7 +87,9 @@ async def _session(p, profile_dir: str, store: TokenStore, t_end: float) -> str:
         elapsed = time.monotonic() - t0
         if elapsed - last_note >= STATUS_EVERY_SEC:
             last_note = elapsed
-            if info:
+            if on_challenge:
+                state = "проверка браузера ВК: нажмите «Продолжить» в окне"
+            elif info:
                 state = f"авторизованный, но ВК его не принял ({verdict})"
             elif ls and parse_tokens(ls):
                 state = "анонимный (вход ещё не завершён)"

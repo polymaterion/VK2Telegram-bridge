@@ -34,8 +34,10 @@ from app.vk.auth import (
     describe_vk_result,
     find_token,
     inspect_profile_locks,
+    is_challenge,
     launch_kwargs,
     page_location,
+    pass_challenge,
     storage_summary,
 )
 
@@ -152,6 +154,15 @@ async def browser_report(profile_dir: str, headless: bool, force_renew: bool, sa
             except Exception as e:
                 out["goto_error"] = type(e).__name__
             await page.wait_for_timeout(8000)
+            if is_challenge(page.url):
+                challenge: dict[str, Any] = {"detected": True}
+                try:
+                    challenge["page_text"] = (await page.inner_text("body"))[:300]
+                except Exception:
+                    pass
+                challenge["passed_by_click"] = await pass_challenge(page)
+                out["challenge"] = challenge
+                await page.wait_for_timeout(8000)
             out["final_page"] = page_location(page.url)
             out["user_agent"] = await page.evaluate("navigator.userAgent")
             out["navigator_webdriver"] = await page.evaluate("navigator.webdriver")

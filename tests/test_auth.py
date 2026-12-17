@@ -12,10 +12,12 @@ from app.vk.auth import (
     clear_stale_profile_locks,
     extract_token,
     find_token,
+    is_challenge,
     inspect_profile_locks,
     launch_kwargs,
     page_location,
     parse_tokens,
+    pass_challenge,
     storage_summary,
 )
 from app.vk.diagnose import mask_ip, summarize_cookies
@@ -240,3 +242,84 @@ def test_cookie_summary_separates_session_and_persistent_cookies():
 
 def test_mask_ip():
     assert mask_ip("203.0.113.45") == "203.0.x.x" and mask_ip("2001:db8:1::5") == "2001:db8:…" and mask_ip(None) is None
+
+
+# ---------- проверка браузера ВК (challenge.html) ----------
+
+class FakeLocator:
+    def __init__(self, page, works):
+        self.page, self.works = page, works
+
+    @property
+    def first(self):
+        return self
+
+    async def click(self, timeout=None):
+        if not self.works:
+            raise RuntimeError("элемент не найден")
+        self.page.clicks += 1
+        if self.page.passes:
+            self.page.url = "https://vk.ru/feed"
+            self.page.state = dict(self.page.after_challenge)
+
+
+class ChallengePage(FakePage):
+    """Страница на challenge.html: после нажатия «Продолжить» может открыться лента с токеном."""
+
+    def __init__(self, passes=True, button=True, after=None):
+        super().__init__({}, url="https://vk.ru/challenge.html?redirect=%2F")
+        self.passes, self.button, self.clicks = passes, button, 0
+        self.after_challenge = after if after is not None else ls(entry(1, "AFTER"))
+
+    def get_by_role(self, role, name=None):
+        return FakeLocator(self, self.button)
+
+    def get_by_text(self, pattern):
+        return FakeLocator(self, self.button)
+
+    def locator(self, selector):
+        return FakeLocator(self, self.button)
+
+
+def test_is_challenge_detects_only_the_check_page():
+    assert is_challenge("https://vk.ru/challenge.html?redirect=%2Fim")
+    assert is_challenge("https://vk.com/challenge.html")
+    assert not is_challenge("https://vk.ru/feed?x=challenge.html")        # слово в параметрах — не страница
+    assert not is_challenge("https://vk.ru/index.php") and not is_challenge("")
+
+
+async def test_pass_challenge_clicks_continue_and_leaves_the_page():
+    page = ChallengePage()
+    assert await pass_challenge(page, sleep=fast) is True
+    assert page.clicks == 1 and page.url == "https://vk.ru/feed"
+
+
+async def test_pass_challenge_reports_failure_when_page_does_not_change():
+    page = ChallengePage(passes=False)
+    assert await pass_challenge(page, attempts=2, wait=1.0, poll=0.5, sleep=fast) is False
+    assert page.clicks == 2                       # две попытки нажатия, капчу не обходим
+
+
+async def test_pass_challenge_without_a_button_fails_quietly():
+    page = ChallengePage(button=False)
+    assert await pass_challenge(page, attempts=1, wait=0.5, poll=0.5, sleep=fast) is False
+    assert page.clicks == 0
+
+
+async def test_pass_challenge_on_a_normal_page_does_nothing():
+    page = FakePage({}, url="https://vk.ru/feed")
+    assert await pass_challenge(page, sleep=fast) is True
+
+
+async def test_acquire_token_passes_challenge_then_returns_the_token():
+    page = ChallengePage(passes=True)
+    info = await acquire_token(page, rejected=None, timeout=30, sleep=fast, clock=Clock())
+    assert info.token == "AFTER" and page.clicks == 1
+
+
+async def test_acquire_token_explains_persistent_challenge():
+    page = ChallengePage(passes=False)
+    with pytest.raises(RefreshError) as exc:
+        await acquire_token(page, rejected=None, timeout=60, sleep=fast, clock=Clock())
+    assert "проверку браузера" in exc.value.reason and "challenge.html" in exc.value.reason
+    assert "docker compose exec login" in exc.value.reason and "redirect" not in exc.value.reason

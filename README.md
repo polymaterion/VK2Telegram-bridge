@@ -58,6 +58,10 @@ id бесед и чатов, поэтому его безопасно держа
 - Перед каждым запуском браузера удаляются устаревшие блокировки профиля (`SingletonLock/Cookie/Socket`).
 - Ошибка 15 с текстом про токен (`Access denied: token required`) обрабатывается как ошибка авторизации.
 - Контейнер `login` не завершается вместе со скриптом входа (см. «Первый вход»).
+- Образ у `app` и `login` общий (`vk2tg-bridge:latest`): `docker compose build` обновляет оба.
+- Страница проверки браузера ВК (`challenge.html`): сервис нажимает «Продолжить», как пользователь. Капчу и другие
+  проверки он не обходит: если проверка не проходится, остановка идёт с причиной и просьбой пройти её вручную
+  через VNC (`docker compose exec login python -m app.vk.login`).
 
 ## Что подготовить
 
@@ -172,7 +176,8 @@ docker compose run --rm app python -m app.vk.diagnose --force-renew   # + про
 | Поле | Что значит |
 |---|---|
 | `environment.profile_locks` | `SingletonLock` со ссылкой на чужое имя хоста: блокировка осталась от другого контейнера. Сервис удаляет её сам перед каждым запуском браузера |
-| `browser.final_page` | `vk.ru/feed` — сессия жива; `vk.ru/index.php` или страница входа — профиль не авторизован |
+| `browser.final_page` | `vk.ru/feed` — сессия жива; `vk.ru/index.php` или страница входа — профиль не авторизован; `vk.ru/challenge.html` — ВК показывает проверку браузера |
+| `browser.challenge` | `detected: true` — проверка браузера; `passed_by_click: true` — прошла нажатием «Продолжить» (делается автоматически); `false` — нужен ручной проход через VNC (в `page_text` видно, что показывает страница) |
 | `browser.local_storage.web_tokens` | `user_id_positive: false` или `logout_hash_len: 0` — в профиле анонимный токен |
 | `browser.cookies.auth_like` | `persistent: false` — куки сессионные и пропадают при закрытии браузера |
 | `browser.token.vk_check_from_python` / `vk_check_from_page` | `OK` в браузере и ошибка в Python — разные IP у браузера и клиента |
